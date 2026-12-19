@@ -1,0 +1,131 @@
+name: Build Infinity-X 4.3 (Android 17) - Serenity
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: 'Тип сборки (userdebug / user / eng)'
+        required: true
+        default: 'userdebug'
+
+env:
+  DEVICE_CODENAME: "serenity"
+  LUNCH_TARGET: "infinity_serenity"
+  MAINTAINER_NAME: "hel1ow0rld"
+  WITH_GAPPS: "false"
+
+  # Репозитории
+  GH_HOST: "https://github.com"
+  MANIFEST_REPO: "ProjectInfinity-X/manifest"
+  MANIFEST_BRANCH: "17"
+
+  DEVICE_TREE_REPO: "hel1oworl-d/android_device_xiaomi_serenity"
+  DEVICE_TREE_BRANCH: "main"
+  DEVICE_TREE_PATH: "device/xiaomi/serenity"
+
+  VENDOR_TREE_REPO: "hel1oworl-d/android_vendor_xiaomi_serenity"
+  VENDOR_TREE_BRANCH: "main"
+  VENDOR_TREE_PATH: "vendor/xiaomi/serenity"
+
+  KERNEL_SRC_REPO: "opaliop92/serenity_kernel"
+  KERNEL_SRC_BRANCH: "main"
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 360
+
+    steps:
+      - name: 1. Очистка диска раннера
+        run: |
+          sudo rm -rf /usr/share/dotnet
+          sudo rm -rf /opt/ghc
+          sudo rm -rf "/usr/local/share/boost"
+          sudo rm -rf "$AGENT_TOOLSDIRECTORY"
+          sudo docker image prune --all --force || true
+          sudo apt-get clean
+          df -h
+
+      - name: 2. Создание Swap (16 ГБ)
+        run: |
+          sudo fallocate -l 16G /swapfile
+          sudo chmod 600 /swapfile
+          sudo mkswap /swapfile
+          sudo swapon /swapfile
+          free -h
+
+      - name: 3. Установка зависимостей и утилиты repo
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential ccache curl flex g++-multilib gcc-multilib git git-lfs gnupg gperf imagemagick lib32ncurses5-dev lib32readline-dev lib32z1-dev libelf-dev liblz4-tool libncurses5 libncurses5-dev libsdl1.2-dev libssl-dev libxml2 libxml2-utils lzop pngcrush rsync schedtool squashfs-tools xsltproc zip zlib1g-dev python3-all-dev
+          mkdir -p ~/bin
+          curl -s "$(printf '%s/%s/%s' 'https://googleapis.com' 'git-repo-downloads' 'repo')" > ~/bin/repo
+          chmod a+x ~/bin/repo
+          echo "$HOME/bin" >> $GITHUB_PATH
+
+      - name: 4. Инициализация и синхронизация исходников Infinity-X 4.3
+        run: |
+          git config --global user.name "Builder"
+          git config --global user.email "builder@example.com"
+          git config --global color.ui false
+          mkdir -p ~/infinity
+          cd ~/infinity
+          repo init --depth=1 --no-repo-verify --git-lfs -u "${GH_HOST}/${MANIFEST_REPO}" -b "$MANIFEST_BRANCH" -g default,-mips,-darwin,-notdefault
+          repo sync -c --no-clone-bundle --no-tags --optimized-fetch --prune --force-sync -j$(nproc --all)
+          rm -rf .repo/projects .repo/project-objects
+          df -h
+
+      - name: 5. Клонирование Device/Vendor и сборка исходников ядра
+        run: |
+          cd ~/infinity
+          git clone --depth=1 -b "$DEVICE_TREE_BRANCH" "${GH_HOST}/${DEVICE_TREE_REPO}" "$DEVICE_TREE_PATH"
+          git clone --depth=1 -b "$VENDOR_TREE_BRANCH" "${GH_HOST}/${VENDOR_TREE_REPO}" "$VENDOR_TREE_PATH"
+
+          # Скачиваем репозиторий ядра и собираем свежий Image из исходников
+          git clone --depth=1 -b "$KERNEL_SRC_BRANCH" "${GH_HOST}/${KERNEL_SRC_REPO}" ~/kernel_build
+          cd ~/kernel_build
+          chmod +x build.sh
+          LTO_MODE=thin ./build.sh
+
+          # Подменяем prebuilts/Image свежесобранным из исходников и чистим временную папку
+          mkdir -p ~/infinity/${DEVICE_TREE_PATH}/prebuilts
+          cp -f ~/kernel_build/dist/Image ~/infinity/${DEVICE_TREE_PATH}/prebuilts/Image
+          rm -rf ~/kernel_build
+          df -h
+
+      - name: 6. Адаптация таргета (мейнтейнер hel1ow0rld, без GApps) и сборка ROM
+        run: |
+          cd ~/infinity/${DEVICE_TREE_PATH}
+          if [ ! -f "infinity_serenity.mk" ] && [ -f "lineage_serenity.mk" ]; then
+            sed -e 's|vendor/lineage/config/common_full_phone.mk|vendor/infinity/config/common_full_phone.mk|g' \
+                -e 's|PRODUCT_NAME := lineage_serenity|PRODUCT_NAME := infinity_serenity|g' \
+                lineage_serenity.mk > infinity_serenity.mk
+            sed -i 's|lineage_serenity.mk|infinity_serenity.mk|g' AndroidProducts.mk
+            sed -i 's|lineage_serenity|infinity_serenity|g' AndroidProducts.mk
+          fi
+
+          # Прописываем мейнтейнера hel1ow0rld и отключаем GApps в .mk
+          sed -i '/INFINITY_MAINTAINER/d' infinity_serenity.mk
+          sed -i '/WITH_GAPPS/d' infinity_serenity.mk
+          echo "INFINITY_MAINTAINER := ${MAINTAINER_NAME}" >> infinity_serenity.mk
+          echo "WITH_GAPPS := false" >> infinity_serenity.mk
+
+          cd ~/infinity
+          export WITH_GAPPS=false
+          export USE_CCACHE=0
+          source build/envsetup.sh
+          lunch "${LUNCH_TARGET}-${{ github.event.inputs.build_type }}"
+          m bacon -j$(nproc --all)
+
+      - name: 7. Публикация готовой сборки в GitHub Releases
+        uses: softprops/action-gh-release@v2
+        if: success()
+        with:
+          tag_name: infinity-4.3-${{ env.DEVICE_CODENAME }}-vanilla-${{ github.run_number }}
+          name: Infinity-X 4.3 Vanilla for ${{ env.DEVICE_CODENAME }} (Build #${{ github.run_number }})
+          files: |
+            ~/infinity/out/target/product/${{ env.DEVICE_CODENAME }}/Infinity-X-*.zip
+            ~/infinity/out/target/product/${{ env.DEVICE_CODENAME }}/boot.img
+            ~/infinity/out/target/product/${{ env.DEVICE_CODENAME }}/vendor_boot.img
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
