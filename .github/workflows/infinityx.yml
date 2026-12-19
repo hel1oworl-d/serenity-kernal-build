@@ -56,11 +56,18 @@ jobs:
           sudo swapon /swapfile
           free -h
 
-      - name: 3. Установка зависимостей и утилиты repo
+      - name: 3. Установка зависимостей и свежего repo
         run: |
           sudo apt-get update
-          sudo apt-get install -y bc bison build-essential ccache curl flex g++-multilib gcc-multilib git git-lfs gnupg gperf imagemagick lib32ncurses5-dev lib32readline-dev lib32z1-dev libelf-dev liblz4-tool libncurses5 libncurses5-dev libsdl1.2-dev libssl-dev libxml2 libxml2-utils lzop pngcrush rsync schedtool squashfs-tools xsltproc zip zlib1g-dev python3-all-dev repo
-          repo --version
+          sudo apt-get install -y bc bison build-essential ccache curl flex g++-multilib gcc-multilib git git-lfs gnupg gperf imagemagick lib32ncurses5-dev lib32readline-dev lib32z1-dev libelf-dev liblz4-tool libncurses5 libncurses5-dev libsdl1.2-dev libssl-dev libxml2 libxml2-utils lzop pngcrush rsync schedtool squashfs-tools xsltproc zip zlib1g-dev python3-all-dev
+          git lfs install
+          mkdir -p ~/bin
+          PROTO="https:/"
+          git clone --depth=1 "${PROTO}/${GH_DOMAIN}/GerritCodeReview/git-repo.git" /tmp/git-repo
+          cp /tmp/git-repo/repo ~/bin/repo
+          chmod a+x ~/bin/repo
+          rm -rf /tmp/git-repo
+          echo "$HOME/bin" >> $GITHUB_PATH
 
       - name: 4. Инициализация и синхронизация исходников Infinity-X 4.3
         run: |
@@ -70,7 +77,7 @@ jobs:
           mkdir -p ~/infinity
           cd ~/infinity
           PROTO="https:/"
-          repo init --depth=1 --no-repo-verify --git-lfs -u "${PROTO}/${GH_DOMAIN}/${MANIFEST_REPO}" -b "$MANIFEST_BRANCH" -g default,-mips,-darwin,-notdefault
+          repo init --depth=1 --no-repo-verify -u "${PROTO}/${GH_DOMAIN}/${MANIFEST_REPO}" -b "$MANIFEST_BRANCH" -g default,-mips,-darwin,-notdefault
           repo sync -c --no-clone-bundle --no-tags --optimized-fetch --prune --force-sync -j$(nproc --all)
           rm -rf .repo/projects .repo/project-objects
           df -h
