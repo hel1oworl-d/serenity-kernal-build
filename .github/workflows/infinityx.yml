@@ -48,12 +48,14 @@ jobs:
 
       - name: 2. Создание Swap (16 ГБ)
         run: |
+          sudo swapoff -a || true
+          sudo rm -f /swapfile
           sudo fallocate -l 16G /swapfile
           sudo chmod 600 /swapfile
           sudo mkswap /swapfile
           sudo swapon /swapfile
           free -h
-
+          
       - name: 3. Установка зависимостей и утилиты repo
         run: |
           sudo apt-get update
