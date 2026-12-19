@@ -27,7 +27,7 @@ jobs:
       - name: Установка пакетов и LLVM/Clang
         run: |
           sudo apt-get update
-          sudo apt-get install -y bc bison build-essential ccache clang curl device-tree-compiler flex git libelf-dev libssl-dev lld llvm python3 rsync wget zip zstd
+          sudo apt-get install -y bc bison build-essential ccache clang curl device-tree-compiler dwarves flex git libelf-dev libssl-dev lld llvm python3 rsync wget zip zstd
 
       - name: Клонирование исходников ядра
         run: |
