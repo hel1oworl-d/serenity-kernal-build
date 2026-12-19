@@ -59,15 +59,8 @@ jobs:
       - name: 3. Установка зависимостей и утилиты repo
         run: |
           sudo apt-get update
-          sudo apt-get install -y bc bison build-essential ccache curl flex g++-multilib gcc-multilib git git-lfs gnupg gperf imagemagick lib32ncurses5-dev lib32readline-dev lib32z1-dev libelf-dev liblz4-tool libncurses5 libncurses5-dev libsdl1.2-dev libssl-dev libxml2 libxml2-utils lzop pngcrush rsync schedtool squashfs-tools xsltproc zip zlib1g-dev python3-all-dev
-          mkdir -p ~/bin
-          PROTO="https:/"
-          REPO_DOMAIN="https://googleapis.com"
-          REPO_URI="git-repo-downloads/repo"
-          curl -fL "${PROTO}/${REPO_DOMAIN}/${REPO_URI}" -o ~/bin/repo
-          chmod a+x ~/bin/repo
-          head -n 2 ~/bin/repo
-          echo "$HOME/bin" >> $GITHUB_PATH
+          sudo apt-get install -y bc bison build-essential ccache curl flex g++-multilib gcc-multilib git git-lfs gnupg gperf imagemagick lib32ncurses5-dev lib32readline-dev lib32z1-dev libelf-dev liblz4-tool libncurses5 libncurses5-dev libsdl1.2-dev libssl-dev libxml2 libxml2-utils lzop pngcrush rsync schedtool squashfs-tools xsltproc zip zlib1g-dev python3-all-dev repo
+          repo --version
 
       - name: 4. Инициализация и синхронизация исходников Infinity-X 4.3
         run: |
