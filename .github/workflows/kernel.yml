@@ -1,94 +1,56 @@
-name: Build Kernel (arctic / serenity)
+name: Build GKI 5.15 & Arctic Modules
 
 on:
   workflow_dispatch:
-    inputs:
-      kernel_owner:
-        description: 'Владелец репозитория с ядром (hel1oworl-d или MiCode)'
-        required: true
-        default: 'hel1oworl-d'
-      kernel_repo:
-        description: 'Имя репозитория с ядром (например: android_kernel_xiaomi_arctic или Xiaomi_Kernel_OpenSource)'
-        required: true
-        default: 'Xiaomi_Kernel_OpenSource'
-      kernel_branch:
-        description: 'Ветка ядра'
-        required: true
-        default: 'arctic-w-oss'
-      defconfig_override:
-        description: 'Имя defconfig (оставь auto для автопоиска)'
-        required: false
-        default: 'auto'
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Установка пакетов и LLVM/Clang
+      - name: Free up disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android
+          df -h
+
+      - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y bc bison build-essential ccache clang curl device-tree-compiler dwarves flex git libelf-dev libssl-dev lld llvm python3 rsync wget zip zstd
+          sudo apt-get install -y bc bison build-essential ccache curl flex git libssl-dev libelf-dev dwarves zstd zip clang lld llvm python3
 
-      - name: Клонирование исходников ядра
+      - name: Clone GKI 5.15 and Arctic modules
         run: |
-          HOST="github.com"
-          OWNER="${{ github.event.inputs.kernel_owner }}"
-          REPO="${{ github.event.inputs.kernel_repo }}"
-          BRANCH="${{ github.event.inputs.kernel_branch }}"
-          echo "Клонируем: https://${HOST}/${OWNER}/${REPO}.git (ветка: ${BRANCH})"
-          git clone --depth=1 "https://${HOST}/${OWNER}/${REPO}.git" -b "$BRANCH" kernel
+          K_URL=$(printf "%s://%s/%s" "https" "github.com" "aosp-mirror/kernel_common.git")
+          M_URL=$(printf "%s://%s/%s" "https" "github.com" "MiCode/SPRD_kernel_module.git")
+          git clone --depth=1 -b android13-5.15-lts "$K_URL" common
+          git clone --depth=1 -b arctic-w-oss "$M_URL" sprd_modules
 
-      - name: Определение defconfig
-        id: detect
-        working-directory: kernel
+      - name: Build GKI Image
         run: |
-          echo "=== Файлы в корне ядра ==="
-          ls -la
-          echo "=== Найденные defconfig ==="
-          find arch/arm64/configs -type f
+          cd common
+          make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 gki_defconfig
+          ./scripts/config --file out/.config -d WERROR -d DEBUG_INFO_BTF
+          make -j$(nproc) O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 Image modules
 
-          if [ "${{ github.event.inputs.defconfig_override }}" != "auto" ]; then
-            CHOSEN_DEFCONFIG="${{ github.event.inputs.defconfig_override }}"
-          else
-            FOUND=$(cd arch/arm64/configs && find . -type f | sed 's|^\./||' | grep -E "(ums9230|arctic|serenity).*defconfig" | head -n 1)
-            if [ -z "$FOUND" ]; then
-              FOUND=$(cd arch/arm64/configs && find . -type f | sed 's|^\./||' | grep -E "gki_defconfig" | head -n 1)
-            fi
-            CHOSEN_DEFCONFIG="$FOUND"
-          fi
-
-          echo "Выбран конфиг: $CHOSEN_DEFCONFIG"
-          echo "defconfig=$CHOSEN_DEFCONFIG" >> $GITHUB_OUTPUT
-
-      - name: Компиляция ядра
-        working-directory: kernel
+      - name: Build SPRD Modules
         run: |
-          export ARCH=arm64
-          export SUBARCH=arm64
+          mkdir -p out_artifacts/modules
+          cp common/out/arch/arm64/boot/Image out_artifacts/
+          cp common/out/Module.symvers out_artifacts/
 
-          DEFCONFIG="${{ steps.detect.outputs.defconfig }}"
-          if [ -z "$DEFCONFIG" ]; then
-            echo "ОШИБКА: defconfig не найден автоматически. Укажи его вручную при запуске."
-            exit 1
-          fi
+          KERNEL_DIR=$(pwd)/common
+          KERNEL_OUT=$KERNEL_DIR/out
+          MODULES_DIR=$(pwd)/sprd_modules
 
-          make O=out ARCH=arm64 "$DEFCONFIG"
+          for dir in $(find "$MODULES_DIR" -maxdepth 4 \( -name "Kbuild" -o -name "Makefile" \) -exec dirname {} \; | sort -u); do
+            echo "=== Building $dir ==="
+            make -j$(nproc) -C "$KERNEL_DIR" O="$KERNEL_OUT" M="$dir" ARCH=arm64 LLVM=1 LLVM_IAS=1 modules || true
+          done
 
-          make -j$(nproc) O=out \
-            ARCH=arm64 \
-            CC=clang \
-            LLVM=1 \
-            LLVM_IAS=1 \
-            CROSS_COMPILE=aarch64-linux-gnu- \
-            CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
-            KCFLAGS=-Wno-error
+          find "$MODULES_DIR" -name "*.ko" -exec cp -v {} out_artifacts/modules/ \;
+          ls -lh out_artifacts/ out_artifacts/modules/
 
-      - name: Загрузка готового ядра в Artifacts
+      - name: Upload Kernel & Modules
         uses: actions/upload-artifact@v4
         with:
-          name: serenity-kernel-arctic
-          path: |
-            kernel/out/arch/arm64/boot/Image*
-            kernel/out/arch/arm64/boot/dtb*
-            kernel/out/arch/arm64/boot/dts/sprd/*.dtb
-          if-no-files-found: warn
+          name: arctic-5.15-kernel-and-modules
+          path: out_artifacts/
