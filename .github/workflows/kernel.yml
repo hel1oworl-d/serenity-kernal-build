@@ -10,7 +10,6 @@ jobs:
       - name: Free up disk space
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android
-          df -h
 
       - name: Install dependencies
         run: |
@@ -28,7 +27,7 @@ jobs:
         run: |
           cd common
           make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 gki_defconfig
-          ./scripts/config --file out/.config -d WERROR -d DEBUG_INFO_BTF
+          ./scripts/config --file out/.config -d WERROR -d DEBUG_INFO_BTF -d DEBUG_INFO -d LTO_CLANG_THIN -d LTO_CLANG_FULL -e LTO_NONE
           make -j$(nproc) O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 Image modules
 
       - name: Build SPRD Modules
