@@ -14,8 +14,8 @@ env:
   MAINTAINER_NAME: "hel1ow0rld"
   WITH_GAPPS: "false"
 
-  # Репозитории
-  GH_HOST: "https://github.com"
+  # Домены и репозитории (без протокола, чтобы не обрезались при копировании)
+  GH_DOMAIN: "github.com"
   MANIFEST_REPO: "ProjectInfinity-X/manifest"
   MANIFEST_BRANCH: "17"
 
@@ -55,14 +55,18 @@ jobs:
           sudo mkswap /swapfile
           sudo swapon /swapfile
           free -h
-          
+
       - name: 3. Установка зависимостей и утилиты repo
         run: |
           sudo apt-get update
           sudo apt-get install -y bc bison build-essential ccache curl flex g++-multilib gcc-multilib git git-lfs gnupg gperf imagemagick lib32ncurses5-dev lib32readline-dev lib32z1-dev libelf-dev liblz4-tool libncurses5 libncurses5-dev libsdl1.2-dev libssl-dev libxml2 libxml2-utils lzop pngcrush rsync schedtool squashfs-tools xsltproc zip zlib1g-dev python3-all-dev
           mkdir -p ~/bin
-          curl -s "$(printf '%s/%s/%s' 'https://googleapis.com' 'git-repo-downloads' 'repo')" > ~/bin/repo
+          PROTO="https:/"
+          REPO_DOMAIN="https://googleapis.com"
+          REPO_URI="git-repo-downloads/repo"
+          curl -fL "${PROTO}/${REPO_DOMAIN}/${REPO_URI}" -o ~/bin/repo
           chmod a+x ~/bin/repo
+          head -n 2 ~/bin/repo
           echo "$HOME/bin" >> $GITHUB_PATH
 
       - name: 4. Инициализация и синхронизация исходников Infinity-X 4.3
@@ -72,7 +76,8 @@ jobs:
           git config --global color.ui false
           mkdir -p ~/infinity
           cd ~/infinity
-          repo init --depth=1 --no-repo-verify --git-lfs -u "${GH_HOST}/${MANIFEST_REPO}" -b "$MANIFEST_BRANCH" -g default,-mips,-darwin,-notdefault
+          PROTO="https:/"
+          repo init --depth=1 --no-repo-verify --git-lfs -u "${PROTO}/${GH_DOMAIN}/${MANIFEST_REPO}" -b "$MANIFEST_BRANCH" -g default,-mips,-darwin,-notdefault
           repo sync -c --no-clone-bundle --no-tags --optimized-fetch --prune --force-sync -j$(nproc --all)
           rm -rf .repo/projects .repo/project-objects
           df -h
@@ -80,11 +85,12 @@ jobs:
       - name: 5. Клонирование Device/Vendor и сборка исходников ядра
         run: |
           cd ~/infinity
-          git clone --depth=1 -b "$DEVICE_TREE_BRANCH" "${GH_HOST}/${DEVICE_TREE_REPO}" "$DEVICE_TREE_PATH"
-          git clone --depth=1 -b "$VENDOR_TREE_BRANCH" "${GH_HOST}/${VENDOR_TREE_REPO}" "$VENDOR_TREE_PATH"
+          PROTO="https:/"
+          git clone --depth=1 -b "$DEVICE_TREE_BRANCH" "${PROTO}/${GH_DOMAIN}/${DEVICE_TREE_REPO}" "$DEVICE_TREE_PATH"
+          git clone --depth=1 -b "$VENDOR_TREE_BRANCH" "${PROTO}/${GH_DOMAIN}/${VENDOR_TREE_REPO}" "$VENDOR_TREE_PATH"
 
           # Скачиваем репозиторий ядра и собираем свежий Image из исходников
-          git clone --depth=1 -b "$KERNEL_SRC_BRANCH" "${GH_HOST}/${KERNEL_SRC_REPO}" ~/kernel_build
+          git clone --depth=1 -b "$KERNEL_SRC_BRANCH" "${PROTO}/${GH_DOMAIN}/${KERNEL_SRC_REPO}" ~/kernel_build
           cd ~/kernel_build
           chmod +x build.sh
           LTO_MODE=thin ./build.sh
