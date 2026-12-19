@@ -1,0 +1,94 @@
+name: Build Kernel (arctic / serenity)
+
+on:
+  workflow_dispatch:
+    inputs:
+      kernel_owner:
+        description: 'Владелец репозитория с ядром (hel1oworl-d или MiCode)'
+        required: true
+        default: 'hel1oworl-d'
+      kernel_repo:
+        description: 'Имя репозитория с ядром (например: android_kernel_xiaomi_arctic или Xiaomi_Kernel_OpenSource)'
+        required: true
+        default: 'Xiaomi_Kernel_OpenSource'
+      kernel_branch:
+        description: 'Ветка ядра'
+        required: true
+        default: 'arctic-w-oss'
+      defconfig_override:
+        description: 'Имя defconfig (оставь auto для автопоиска)'
+        required: false
+        default: 'auto'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Установка пакетов и LLVM/Clang
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential ccache clang curl device-tree-compiler flex git libelf-dev libssl-dev lld llvm python3 rsync wget zip zstd
+
+      - name: Клонирование исходников ядра
+        run: |
+          HOST="github.com"
+          OWNER="${{ github.event.inputs.kernel_owner }}"
+          REPO="${{ github.event.inputs.kernel_repo }}"
+          BRANCH="${{ github.event.inputs.kernel_branch }}"
+          echo "Клонируем: https://${HOST}/${OWNER}/${REPO}.git (ветка: ${BRANCH})"
+          git clone --depth=1 "https://${HOST}/${OWNER}/${REPO}.git" -b "$BRANCH" kernel
+
+      - name: Определение defconfig
+        id: detect
+        working-directory: kernel
+        run: |
+          echo "=== Файлы в корне ядра ==="
+          ls -la
+          echo "=== Найденные defconfig ==="
+          find arch/arm64/configs -type f
+
+          if [ "${{ github.event.inputs.defconfig_override }}" != "auto" ]; then
+            CHOSEN_DEFCONFIG="${{ github.event.inputs.defconfig_override }}"
+          else
+            FOUND=$(cd arch/arm64/configs && find . -type f | sed 's|^\./||' | grep -E "(ums9230|arctic|serenity).*defconfig" | head -n 1)
+            if [ -z "$FOUND" ]; then
+              FOUND=$(cd arch/arm64/configs && find . -type f | sed 's|^\./||' | grep -E "gki_defconfig" | head -n 1)
+            fi
+            CHOSEN_DEFCONFIG="$FOUND"
+          fi
+
+          echo "Выбран конфиг: $CHOSEN_DEFCONFIG"
+          echo "defconfig=$CHOSEN_DEFCONFIG" >> $GITHUB_OUTPUT
+
+      - name: Компиляция ядра
+        working-directory: kernel
+        run: |
+          export ARCH=arm64
+          export SUBARCH=arm64
+
+          DEFCONFIG="${{ steps.detect.outputs.defconfig }}"
+          if [ -z "$DEFCONFIG" ]; then
+            echo "ОШИБКА: defconfig не найден автоматически. Укажи его вручную при запуске."
+            exit 1
+          fi
+
+          make O=out ARCH=arm64 "$DEFCONFIG"
+
+          make -j$(nproc) O=out \
+            ARCH=arm64 \
+            CC=clang \
+            LLVM=1 \
+            LLVM_IAS=1 \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
+            KCFLAGS=-Wno-error
+
+      - name: Загрузка готового ядра в Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: serenity-kernel-arctic
+          path: |
+            kernel/out/arch/arm64/boot/Image*
+            kernel/out/arch/arm64/boot/dtb*
+            kernel/out/arch/arm64/boot/dts/sprd/*.dtb
+          if-no-files-found: warn
