@@ -1,4 +1,4 @@
-name: Build GKI 5.15 & Arctic Modules
+name: Build Arctic Modules Only (Fast)
 
 on:
   workflow_dispatch:
@@ -7,49 +7,102 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Free up disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android
+      - name: Checkout repo with Module.symvers
+        uses: actions/checkout@v4
 
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y bc bison build-essential ccache curl flex git libssl-dev libelf-dev dwarves zstd zip clang lld llvm python3
+          sudo apt-get install -y bc bison build-essential flex git libssl-dev libelf-dev dwarves zstd zip clang lld llvm python3
 
-      - name: Clone GKI 5.15 and Arctic modules
+      - name: Clone GKI 5.15 headers and Arctic modules
         run: |
           K_URL=$(printf "%s://%s/%s" "https" "github.com" "aosp-mirror/kernel_common.git")
           M_URL=$(printf "%s://%s/%s" "https" "github.com" "MiCode/SPRD_kernel_module.git")
           git clone --depth=1 -b android13-5.15-lts "$K_URL" common
           git clone --depth=1 -b arctic-w-oss "$M_URL" sprd_modules
 
-      - name: Build GKI Image
+      - name: Prepare kernel headers with existing Module.symvers
         run: |
           cd common
           make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 gki_defconfig
           ./scripts/config --file out/.config -d WERROR -d DEBUG_INFO_BTF -d DEBUG_INFO -d LTO_CLANG_THIN -d LTO_CLANG_FULL -e LTO_NONE
-          make -j$(nproc) O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 Image modules
+          make -j$(nproc) O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 modules_prepare
+          cp ../Module.symvers out/Module.symvers
 
-      - name: Build SPRD Modules
+      - name: Build all UMS9230 (Arctic / Serenity) modules
         run: |
-          mkdir -p out_artifacts/modules
-          cp common/out/arch/arm64/boot/Image out_artifacts/
-          cp common/out/Module.symvers out_artifacts/
+          export BSP_KERNEL_PATH=$(pwd)/common/out
+          export BSP_KERNEL_OUT=$(pwd)/common/out
+          export BSP_MODULES_OUT=$(pwd)/bsp_modules_out
+          export BSP_MODULES_DIST=$(pwd)/out_artifacts/modules
+          export BSP_ROOT_DIR=$(pwd)
+          export BSP_KERNEL_VERSION=kernel5.15
+          export BSP_BOARD_NAME=ums9230
+          export BSP_PRODUCT_NAME=arctic
+          export TARGET_BOARD_PLATFORM=ums9230
+          export TARGET_ARCH=arm64
+          export TARGET_KERNEL_ARCH=arm64
 
-          KERNEL_DIR=$(pwd)/common
-          KERNEL_OUT=$KERNEL_DIR/out
-          MODULES_DIR=$(pwd)/sprd_modules
+          # Параметры подсистем для T7250 (UMS9230 / QogirL6)
+          export BSP_MODULE_DISP_VERSION=ums9230
+          export BSP_MODULE_GPU_VERSION=natt
+          export CONFIG_UNISOC_DISP=m
+          export CONFIG_UNISOC_GSP=m
+          export CONFIG_UNISOC_GPU_COOLING_DEVICE=y
+          export CONFIG_UNISOC_CAMERA_UMS9230=m
+          export CONFIG_UNISOC_JPG=m
+          export CONFIG_UNISOC_VPU=m
+          export CONFIG_UNISOC_VPU_PW=m
+          export CONFIG_UNISOC_VSP=m
+          export CONFIG_UNISOC_VSP_POWER=m
+          export UNISOC_GNSS_COMMON_CTL=m
+          export UNISOC_GNSS_DBG=m
+          export UNISOC_GNSS_PMNOTIFY_CTL=m
 
-          for dir in $(find "$MODULES_DIR" -maxdepth 4 \( -name "Kbuild" -o -name "Makefile" \) -exec dirname {} \; | sort -u); do
-            echo "=== Building $dir ==="
-            make -j$(nproc) -C "$KERNEL_DIR" O="$KERNEL_OUT" M="$dir" ARCH=arm64 LLVM=1 LLVM_IAS=1 modules || true
+          mkdir -p "$BSP_MODULES_OUT" "$BSP_MODULES_DIST"
+
+          # Список приоритетных папок (сначала базовые подсистемы, затем зависимые драйверы)
+          PRIORITY_DIRS=(
+            "sprd_modules/kernel5.15/dmabufheap"
+            "sprd_modules/kernel5.15/display/bias"
+            "sprd_modules/kernel5.15/display/gsp"
+            "sprd_modules/kernel5.15/display/dispc"
+            "sprd_modules/kernel5.15/gpu/sprd/natt/platform/qogirl6"
+            "sprd_modules/kernel5.15/gpu/natt/mali"
+            "sprd_modules/kernel5.15/wcn/bsp/unisoc_wcn_bsp"
+            "sprd_modules/kernel5.15/wcn/wlan/wlan_combo"
+            "sprd_modules/kernel5.15/wcn/bluetooth/driver"
+            "sprd_modules/kernel5.15/wcn/fm/driver"
+            "sprd_modules/kernel5.15/wcn/gnss/unisoc_gnss/gnss_common_ctl"
+            "sprd_modules/kernel5.15/wcn/gnss/unisoc_gnss/gnss_dbg"
+            "sprd_modules/kernel5.15/wcn/gnss/unisoc_gnss/gnss_pmnotify_ctl"
+            "sprd_modules/kernel5.15/video/sprd-vsp-power"
+            "sprd_modules/kernel5.15/video/sprd-vsp"
+            "sprd_modules/kernel5.15/video/sprd-vpu-power"
+            "sprd_modules/kernel5.15/video/sprd-vpu"
+            "sprd_modules/kernel5.15/video/sprd-jpg"
+          )
+
+          for dir in "${PRIORITY_DIRS[@]}"; do
+            if [ -f "$dir/Makefile" ]; then
+              echo "=== Priority build: $dir ==="
+              make -j$(nproc) -C "$dir" ARCH=arm64 LLVM=1 LLVM_IAS=1 modules || true
+            fi
           done
 
-          find "$MODULES_DIR" -name "*.ko" -exec cp -v {} out_artifacts/modules/ \;
-          ls -lh out_artifacts/ out_artifacts/modules/
+          # Дособираем остальные модули (аудио, тачскрин, датчики, камера, питание)
+          for mk in $(find sprd_modules -name "Makefile" | grep -vE "tools/|tests/|rogue/|midgard/|gondul/" | sort); do
+            dir=$(dirname "$mk")
+            echo "=== Building: $dir ==="
+            make -j$(nproc) -C "$dir" ARCH=arm64 LLVM=1 LLVM_IAS=1 modules || true
+          done
 
-      - name: Upload Kernel & Modules
+          find "$BSP_MODULES_OUT" sprd_modules -name "*.ko" -exec cp -vu {} "$BSP_MODULES_DIST/" \;
+          ls -lh "$BSP_MODULES_DIST/"
+
+      - name: Upload All Modules
         uses: actions/upload-artifact@v4
         with:
-          name: arctic-5.15-kernel-and-modules
+          name: arctic-ums9230-all-modules
           path: out_artifacts/
